@@ -1,0 +1,76 @@
+{
+  "chapters": [
+    {
+      "id": "e706e181-b630-4c5d-8f2d-497b8c7623c6",
+      "type": "chapter",
+      "attributes": {
+        "volume": "2",
+        "chapter": "14",
+        "title": "As Long As We're Together",
+        "translatedLanguage": "en",
+        "externalUrl": null,
+        "isUnavailable": false,
+        "publishAt": "2026-12-28T06:55:36+00:00",
+        "readableAt": "2026-12-28T06:55:36+00:00",
+        "pages": 10
+      },
+      "relationships": [
+        {
+          "id": "79ed70b7-11b8-4443-8022-69ecd81ef661",
+          "type": "manga"
+        }
+      ]
+    },
+    {
+      "id": "5f94c2f6-55c2-4e58-b468-169e22b6c361",
+      "type": "chapter",
+      "attributes": {
+        "volume": null,
+        "chapter": "19",
+        "title": null,
+        "translatedLanguage": "en",
+        "externalUrl": null,
+        "isUnavailable": false,
+        "publishAt": "2026-12-28T06:49:01+00:00",
+        "readableAt": "2026-12-28T06:49:01+00:00",
+        "pages": 25
+      },
+      "relationships": [
+        {
+          "id": "202718c6-525e-4cec-a469-c945548cacc3",
+          "type": "manga"
+        }
+      ]
+    }
+  ],
+  "title": {
+    "id": "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0",
+    "type": "manga",
+    "attributes": {
+      "title": {
+        "ko-ro": "Na Honjaman Level-Up"
+      },
+      "links": {
+        "mal": "121496"
+      },
+      "originalLanguage": "ko",
+      "year": 2018,
+      "contentRating": "safe",
+      "altTitles": [
+        {
+          "en": "Solo Leveling"
+        }
+      ],
+      "tags": []
+    },
+    "relationships": [
+      {
+        "id": "e6583e52-1125-4c50-8db4-e8d6cf3fb144",
+        "type": "cover_art",
+        "attributes": {
+          "fileName": "e90bdc47-c8b9-4df7-b2c0-17641b645ee1.jpg"
+        }
+      }
+    ]
+  }
+}
