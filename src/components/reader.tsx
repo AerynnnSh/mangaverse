@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GalleryVertical,
+  File,
   BookOpen,
   ImageOff,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   type TitleCard,
 } from "@/lib/model";
 import { updateProgress } from "@/lib/library/store";
+import { pageRange } from "@/lib/reader";
 import { usePrefs } from "./preferences";
 
 type Props = { title: TitleCard; current: Chapter; prev?: string; next?: string };
@@ -34,7 +36,7 @@ function ChapterLinks({ title, prev, next }: Props) {
         </Link>
       )}
       {next && (
-        <Link prefetch={false} className="text-link" href={readerPath(title, next)}>
+        <Link prefetch={false} className="text-link ml-auto" href={readerPath(title, next)}>
           Next chapter
           <ChevronRight size={16} />
         </Link>
@@ -124,13 +126,68 @@ export function Reader(props: Props) {
           }}
         />
       ) : (
-        <p className="notice" role="status">
-          Loading pages…
-        </p>
+        <div className="skeleton page-stack h-[75svh]" role="status" aria-label="Loading pages" />
       )}
     </div>
   );
 }
+
+const modes = [
+  ["paged", "Single", File],
+  ["double", "Double", BookOpen],
+  ["scroll", "Webtoon", GalleryVertical],
+] as const;
+
+function PageSlider({ page, total, jump }: { page: number; total: number; jump: (n: number) => void }) {
+  const { mode } = usePrefs();
+  // Preview while dragging so a swipe does not request every intervening image.
+  const [preview, setPreview] = useState<number | null>(null);
+  const current = preview ?? page;
+  const { first, last, previous, next } = pageRange(current, total, mode);
+  const label = first === last ? String(first) : `${first}–${last}`;
+  return (
+    <div className="reader-progress">
+      <button aria-label="Previous page" disabled={!previous} onClick={() => previous && jump(previous)}>
+        <ChevronLeft size={20} />
+      </button>
+      <input
+        type="range"
+        min={1}
+        max={total}
+        disabled={total === 1}
+        value={current}
+        aria-label="Page slider"
+        aria-valuetext={`Page ${label} of ${total}`}
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setPreview(page);
+        }}
+        onChange={(event) => {
+          const n = event.currentTarget.valueAsNumber;
+          if (preview === null) jump(n);
+          else setPreview(n);
+        }}
+        onPointerUp={(event) => {
+          jump(event.currentTarget.valueAsNumber);
+          setPreview(null);
+        }}
+        onPointerCancel={() => setPreview(null)}
+      />
+      <label className="page-counter">
+        <span aria-hidden="true">{label} / {total}</span>
+        <select aria-label="Page number" value={current} onChange={(e) => jump(Number(e.target.value))}>
+          {Array.from({ length: total }, (_, i) => (
+            <option key={i} value={i + 1}>{i + 1} / {total}</option>
+          ))}
+        </select>
+      </label>
+      <button aria-label="Next page" disabled={!next} onClick={() => next && jump(next)}>
+        <ChevronRight size={20} />
+      </button>
+    </div>
+  );
+}
+
 function Pages({
   title,
   current,
@@ -143,28 +200,33 @@ function Pages({
   const { mode, setMode, change } = usePrefs();
   const scroll = mode === "scroll";
   const [page, setPage] = useState(start);
+  const range = pageRange(page, pages.length, mode);
   const [states, setStates] = useState<Record<number, "loaded" | "failed">>({});
   const bar = useRef<HTMLDivElement>(null);
   const index = useRef(page);
   const stack = useRef<HTMLDivElement>(null);
+  const alignedAt = useRef<number | null>(null);
   const position = useCallback((n: number) => {
-    const target = stack.current?.querySelector<HTMLElement>(`[data-page="${n}"]`);
-    if (target && bar.current) {
+    const target = scroll ? stack.current?.children[n - 1] : stack.current;
+    if (target && stack.current && bar.current) {
+      // Native anchoring may follow the preceding image hidden behind the sticky bar.
+      stack.current.style.overflowAnchor = scroll ? "none" : "";
       const top = window.scrollY + target.getBoundingClientRect().top - bar.current.offsetHeight;
       window.scrollTo({ top, behavior: "instant" });
+      alignedAt.current = window.scrollY;
     }
-  }, []);
+  }, [scroll]);
   const jump = useCallback(
     (n: number) => {
       if (n < 1 || n > pages.length) return;
       index.current = n;
       setPage(n);
-      if (scroll) position(n);
-      else bar.current?.scrollIntoView({ block: "start" });
+      position(n);
     },
-    [scroll, pages.length, position],
+    [pages.length, position],
   );
   useLayoutEffect(() => {
+    alignedAt.current = null;
     if (index.current > 1) position(index.current);
     else window.scrollTo(0, 0);
     if (!scroll) return;
@@ -172,7 +234,9 @@ function Pages({
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        if (!stack.current) return;
+        if (!stack.current || window.scrollY === alignedAt.current) return;
+        stack.current.style.overflowAnchor = "";
+        alignedAt.current = null;
         const mark = (bar.current?.offsetHeight ?? 0) + window.innerHeight * 0.25;
         let n = 1;
         for (const node of stack.current.children) {
@@ -202,7 +266,16 @@ function Pages({
       window.removeEventListener("resize", resize);
     };
   }, [scroll, position, pages.length]);
+  // A loaded image above the target can replace a taller or shorter skeleton.
+  // Keep the chosen page below the toolbar until the reader scrolls manually.
+  useLayoutEffect(() => {
+    if (scroll && window.scrollY === alignedAt.current) position(index.current);
+  }, [scroll, states, position]);
   const loaded = states[page] === "loaded";
+  // Turning onto the final pair should complete the chapter once both pages load.
+  const progressPage = range.last === pages.length && states[range.last] === "loaded"
+    ? range.last
+    : page;
   useEffect(() => {
     if (!loaded) return;
     change((lib) =>
@@ -210,27 +283,30 @@ function Pages({
         title,
         chapter: current.id,
         label: chapterName(current),
-        page,
+        page: progressPage,
         total: pages.length,
         updatedAt: Date.now(),
       }),
     );
-  }, [page, loaded, title, current, pages.length, change]);
+  }, [progressPage, loaded, title, current, pages.length, change]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLSelectElement || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement ||
+          e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        jump(index.current + (e.key === "ArrowLeft" ? -1 : 1));
+        const range = pageRange(index.current, pages.length, mode);
+        const target = e.key === "ArrowLeft" ? range.previous : range.next;
+        if (target) jump(target);
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [jump]);
+  }, [jump, mode, pages.length]);
   return (
     <>
       <div ref={bar} className="reader-bar">
-        <div className="flex items-center gap-1">
+        <div className="reader-modes">
           <Link
             href={titlePath(title)}
             prefetch={false}
@@ -239,45 +315,22 @@ function Pages({
           >
             <ArrowLeft size={17} />
           </Link>
-          <button
-            aria-label="Vertical scroll"
-            title="Vertical scroll"
-            aria-pressed={scroll}
-            onClick={() => setMode("scroll")}
-          >
-            <GalleryVertical size={17} />
-            <span>Scroll</span>
-          </button>
-          <button
-            aria-label="Single page"
-            title="Single page"
-            aria-pressed={!scroll}
-            onClick={() => setMode("paged")}
-          >
-            <BookOpen size={17} />
-            <span>Page</span>
-          </button>
+          {modes.map(([value, label, Icon]) => (
+            <button key={value} aria-pressed={value === mode} onClick={() => setMode(value)}>
+              <Icon size={17} />
+              {label}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-1">
-          <button aria-label="Previous page" disabled={page === 1} onClick={() => jump(page - 1)}>
-            <ChevronLeft size={18} />
-          </button>
-          <select aria-label="Page number" value={page} onChange={(e) => jump(Number(e.target.value))}>
-            {pages.map((_, i) => (
-              <option key={i} value={i + 1}>
-                {i + 1} / {pages.length}
-              </option>
-            ))}
-          </select>
-          <button aria-label="Next page" disabled={page === pages.length} onClick={() => jump(page + 1)}>
-            <ChevronRight size={18} />
-          </button>
-        </div>
+        <PageSlider page={page} total={pages.length} jump={jump} />
       </div>
-      <div ref={stack} className={"page-stack " + (scroll ? "scroll" : "paged")}>
+      <div
+        ref={stack}
+        className={"page-stack " + (scroll ? "scroll" : mode === "double" ? "paged double" : "paged")}
+      >
         {pages.map((url, i) => {
           const n = i + 1;
-          if (!scroll && n !== page) return null;
+          if (!scroll && (n < range.first || n > range.last)) return null;
           return (
             <div className={"sheet " + (states[n] || "waiting")} key={url} data-page={n}>
               {states[n] === "failed" ? (
@@ -296,7 +349,8 @@ function Pages({
                 <img
                   src={url}
                   alt={"Page " + n}
-                  loading={n === page ? "eager" : "lazy"}
+                  loading={!scroll || n === page ? "eager" : "lazy"}
+                  fetchPriority={n === page ? "high" : "auto"}
                   onLoad={(e) => {
                     const img = e.currentTarget;
                     img.dataset.long = String(img.naturalHeight > img.naturalWidth * 2.5);
@@ -308,6 +362,24 @@ function Pages({
             </div>
           );
         })}
+        {!scroll && (
+          <>
+            <button
+              className="turn-zone left"
+              tabIndex={-1}
+              aria-label="Turn back"
+              disabled={!range.previous}
+              onClick={() => range.previous && jump(range.previous)}
+            />
+            <button
+              className="turn-zone right"
+              tabIndex={-1}
+              aria-label="Turn forward"
+              disabled={!range.next}
+              onClick={() => range.next && jump(range.next)}
+            />
+          </>
+        )}
       </div>
       <div className="reader-info bottom">
         <ChapterLinks title={title} current={current} prev={prev} next={next} />

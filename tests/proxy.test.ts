@@ -36,6 +36,36 @@ test("Covers use a fixed upstream and do not forward browser headers or redirect
   assert.equal(upstream.mock.callCount(), 1);
 });
 
+test("Grid covers reuse only complete thumbnails for one hour and reject other sizes", async (t) => {
+  const thumbnail = file.replace(".512.jpg", ".256.jpg");
+  const request = (name: string) => cover(
+    new Request(origin + coverPath.replace(file, name)),
+    { params: Promise.resolve({ id: title.id, file: name }) },
+  );
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  let truncated = true;
+  const upstream = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, `https://uploads.mangadex.org/covers/${title.id}/${thumbnail}`);
+    return new Response(new Uint8Array(truncated ? [1] : [1, 2]), {
+      headers: { "Content-Type": "image/jpeg", "Content-Length": "2" },
+    });
+  });
+  assert.equal((await request(file.replace(".512.jpg", ".1024.jpg"))).status, 400);
+  assert.equal((await request(thumbnail)).status, 502);
+  truncated = false;
+  for (let i = 0; i < 2; i++) {
+    const result = await request(thumbnail);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual([...new Uint8Array(await result.arrayBuffer())], [1, 2]);
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+  now += 3_600_000;
+  assert.equal((await request(thumbnail)).status, 200);
+  assert.equal(upstream.mock.callCount(), 3);
+});
+
 test("An upstream HTML error cannot be cached as an image", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response("", {
     headers: { "Content-Type": "text/html" },
@@ -89,9 +119,10 @@ test("A missing MangaDex@Home manifest is cached as unavailable", async (t) => {
 
 test("A connect timeout switches the resolver without changing the API URL or retrying HTTP errors", async (t) => {
   const url = "https://api.mangadex.org/manga/tag";
+  const coverUrl = `https://uploads.mangadex.org/covers/${title.id}/${file}`;
   const attempts: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (input: string, options: { dispatcher: unknown }) => {
-    assert.equal(input, url);
+    assert.equal(input, attempts.length === 4 ? coverUrl : url);
     attempts.push(options.dispatcher);
     if (attempts.length === 1)
       throw new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
@@ -106,4 +137,7 @@ test("A connect timeout switches the resolver without changing the API URL or re
   assert.equal(attempts.length, 4);
   assert.equal(attempts[1], attempts[2]);
   assert.equal(attempts[1], attempts[3]);
+  await fetchMangaDex(coverUrl, "image/jpeg");
+  assert.equal(attempts.length, 5);
+  assert.equal(attempts[4], attempts[1]);
 });

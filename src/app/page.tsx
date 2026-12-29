@@ -28,7 +28,7 @@ function Rails({ items }: { items: TitleCard[] }) {
     </div>
   );
 }
-function Hero({ items }: { items: TitleCard[] }) {
+function Hero({ items }: { items?: TitleCard[] }) {
   return (
     <section className="hero">
       <div className="hero-copy">
@@ -70,7 +70,8 @@ function Hero({ items }: { items: TitleCard[] }) {
           />
           <path fill="var(--accent)" d="M509 40q2 16 16 17-14 2-16 18-2-16-16-18 14-1 16-17" />
         </svg>
-        {items.slice(0, 3).map((t) => (
+        {!items && [0, 1, 2].map((i) => <i className="panel skeleton" aria-hidden key={i} />)}
+        {items?.slice(0, 3).map((t) => (
           <Link
             className="panel"
             key={t.id}
@@ -79,10 +80,10 @@ function Hero({ items }: { items: TitleCard[] }) {
             aria-label={t.title}
             title={t.title}
           >
-            <Cover item={t} eager />
+            <Cover item={t} eager large />
           </Link>
         ))}
-        {!items.length && (
+        {items?.length === 0 && (
           <div className="fallback-art">
             <BookOpen size={64} />
             <span>Covers unavailable</span>
@@ -161,7 +162,15 @@ async function Latest() {
     </section>
   );
 }
-export default async function Home() {
+export default function Home() {
+  return (
+    <Suspense fallback={<div className="wrap"><Hero /><div className="skeleton h-40" /></div>}>
+      <HomeContent />
+    </Suspense>
+  );
+}
+
+async function HomeContent() {
   const filters = parseFilters({ sort: "popular" });
   const source = sourceFor()!;
   const [catalog, genres] = await Promise.all([
@@ -192,7 +201,7 @@ export default async function Home() {
             failed={!catalog}
           />
         </div>
-        <Suspense fallback={<p className="notice mt-10">Loading latest chapters…</p>}>
+        <Suspense fallback={<div role="status" aria-label="Loading updates" className="skeleton mt-10 h-32" />}>
           <Latest />
         </Suspense>
       </div>

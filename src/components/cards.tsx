@@ -10,16 +10,19 @@ import { usePrefs } from "./preferences";
 export function Cover({
   item,
   eager = false,
+  large = false,
   decor = false,
 }: {
   item: TitleCard;
   eager?: boolean;
+  large?: boolean;
   decor?: boolean;
 }) {
   const [failed, setFailed] = useState("");
   const [loaded, setLoaded] = useState("");
   // Stored bookmarks from Phase 1 also carry the original MangaDex cover URL.
-  const cover = item.cover?.replace(/^https:\/\/uploads\.mangadex\.org\/covers\//, "/api/cover/");
+  const original = item.cover?.replace(/^https:\/\/uploads\.mangadex\.org\/covers\//, "/api/cover/");
+  const cover = large ? original : original?.replace(/\.512\.jpg$/, ".256.jpg");
   const available = cover?.startsWith("/api/cover/") && failed !== cover;
   const shown = available && loaded === cover;
   // A cached image can finish before React attaches the load/error handlers.
@@ -31,23 +34,24 @@ export function Cover({
   const variant = item.id.charCodeAt(0) % 3;
   return (
     <span className={"cover jacket design-" + variant}>
-      {!shown && (
+      {!available && (
         <span className="type-cover" aria-hidden={decor}>
           <span className="stamp">
             {item.format}
             {item.year ? " / " + item.year : ""}
           </span>
           <strong>{item.title}</strong>
-          <span className="art-state">{available ? "Loading cover…" : "Cover unavailable"}</span>
+          <span className="art-state">Cover unavailable</span>
         </span>
       )}
       {available && (
         <img
           ref={checkCover}
-          className={shown ? "visible" : "invisible"}
+          className={shown ? "visible" : "cover-pending"}
           src={cover}
           alt={decor ? "" : item.title}
           loading={eager ? "eager" : "lazy"}
+          fetchPriority={eager ? "high" : decor ? "low" : "auto"}
           decoding="async"
           onLoad={(e) => checkCover(e.currentTarget)}
           onError={(e) => checkCover(e.currentTarget)}
@@ -74,14 +78,14 @@ export function BookmarkButton({ item, full }: { item: TitleCard; full?: boolean
     </button>
   );
 }
-export function Cards({ items }: { items: TitleCard[] }) {
+export function Cards({ items, aboveFold = true }: { items: TitleCard[]; aboveFold?: boolean }) {
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 cards">
-      {items.map((t) => (
+      {items.map((t, i) => (
         <article className="min-w-0 flex flex-col" key={keyOf(t)}>
           <div className="relative">
             <Link className="poster" prefetch={false} href={titlePath(t)} aria-label={t.title}>
-              <Cover item={t} />
+              <Cover item={t} eager={aboveFold && i < 4} />
             </Link>
             <BookmarkButton item={t} />
           </div>

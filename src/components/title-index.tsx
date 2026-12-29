@@ -214,12 +214,12 @@ export function TitleIndex({ filters: f, genres, creators, items, total, home, f
             View all <ArrowRight size={17} />
           </Link>
         )}
-        {pending && <span className="loading" />}
+        {pending && <span className="skeleton h-3 w-14" role="status" aria-label="Updating titles" />}
       </div>
       {failed ? (
         <Failure />
       ) : items.length ? (
-        <Cards items={home ? items.slice(0, 4) : items} />
+        <Cards items={home ? items.slice(0, 4) : items} aboveFold={!home} />
       ) : (
         <p className="notice">No titles found. Try a different search or clear a filter.</p>
       )}

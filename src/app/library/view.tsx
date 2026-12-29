@@ -4,7 +4,7 @@ import { usePrefs } from "@/components/preferences";
 import { Cards, HistoryList } from "@/components/cards";
 export function LibraryView({ history }: { history: boolean }) {
   const { library, ready } = usePrefs();
-  if (!ready) return <span className="loading" />;
+  if (!ready) return <div className="skeleton h-40" role="status" aria-label="Loading library" />;
   if (history ? library.history.length : library.bookmarks.length)
     return history ? <HistoryList items={library.history} /> : <Cards items={library.bookmarks} />;
   return (

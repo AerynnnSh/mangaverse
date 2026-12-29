@@ -10,9 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { empty, type Library } from "@/lib/library/store";
+import { readerMode, type Mode } from "@/lib/reader";
 
 type Theme = "light" | "dark";
-export type Mode = "scroll" | "paged";
 type Prefs = {
   library: Library;
   ready: boolean;
@@ -42,7 +42,7 @@ export function Preferences({ children }: { children: ReactNode }) {
     const sync = () => {
       try {
         setColor(localStorage.getItem("mv.theme") === "dark" ? "dark" : "light");
-        setLayout(localStorage.getItem("mv.mode") === "paged" ? "paged" : "scroll");
+        setLayout(readerMode(localStorage.getItem("mv.mode")));
         saved.current = load();
         setLibrary(saved.current);
       } catch {

@@ -11,6 +11,7 @@ import {
 import { card, nearby } from "../src/lib/model";
 import { empty, toggleBookmark, uniqueTitles, updateProgress } from "../src/lib/library/store";
 import { parseFilters, browsePath } from "../src/lib/query";
+import { pageRange, readerMode } from "../src/lib/reader";
 import { mangaDex } from "../src/lib/sources/mangadex";
 import { get } from "../src/lib/sources/mangadex/http";
 
@@ -101,6 +102,21 @@ test("Bookmarks toggle, progress updates in place and continue groups by title",
   const two = updateProgress(one, { ...progress, chapter: second.id });
   assert.equal(two.history.length, 2);
   assert.deepEqual(uniqueTitles(two.history), [two.history[0]]);
+});
+test("Reader preferences keep existing modes and use Webtoon by default", () => {
+  for (const mode of ["paged", "double", "scroll"])
+    assert.equal(readerMode(mode), mode);
+  assert.equal(readerMode(null), "scroll");
+  assert.equal(readerMode("unknown"), "scroll");
+});
+test("Reader navigation respects spread boundaries and a final unpaired page", () => {
+  for (const mode of ["paged", "scroll"] as const)
+    assert.deepEqual(pageRange(2, 3, mode), { first: 2, last: 2, previous: 1, next: 3 });
+  assert.deepEqual(pageRange(1, 1, "double"), { first: 1, last: 1, previous: null, next: null });
+  assert.deepEqual(pageRange(2, 5, "double"), { first: 1, last: 2, previous: null, next: 3 });
+  assert.deepEqual(pageRange(3, 5, "double"), { first: 3, last: 4, previous: 1, next: 5 });
+  assert.deepEqual(pageRange(4, 4, "double"), { first: 3, last: 4, previous: 1, next: null });
+  assert.deepEqual(pageRange(5, 5, "double"), { first: 5, last: 5, previous: 3, next: null });
 });
 test("Search input is bounded and filter changes reset pagination", () => {
   const filters = parseFilters({

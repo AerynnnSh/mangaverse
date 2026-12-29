@@ -48,7 +48,7 @@ const lookup: LookupFunction = (host, options, done) => {
   );
 };
 
-const direct = new Agent({ connections: 6, connect: { timeout: 2500 } });
+const direct = new Agent({ connections: 6, connect: { timeout: 1200 } });
 const alternate = new Agent({ connections: 6, connect: { lookup, timeout: 8000 } });
 const connectionErrors = new Set([
   "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT",
@@ -81,7 +81,10 @@ export async function fetchMangaDex(url: string, accept: string, timeout = 10000
     }
   };
   if (!origins.has(hostname)) return send();
-  if ((retrySystemAt.get(hostname) ?? 0) > Date.now()) return send(alternate);
+  // Both origins use MangaDex's edge. After an API connection failure,
+  // resolve uploads independently via DoH without waiting for a second timeout.
+  const apiFallback = retrySystemAt.get("api.mangadex.org") ?? 0;
+  if (Math.max(retrySystemAt.get(hostname) ?? 0, apiFallback) > Date.now()) return send(alternate);
   try {
     return await send(direct);
   } catch (error) {
