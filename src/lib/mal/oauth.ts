@@ -12,6 +12,11 @@ export const sessionSchema = z.object({
 });
 export type Session = z.infer<typeof sessionSchema>;
 export class Expired extends Error {}
+export class LoginFailure extends Error {
+  constructor(readonly reason: "token_client" | "grant" | "token" | "profile") {
+    super(reason);
+  }
+}
 
 export function authorization(clientId: string, redirectUri: string) {
   const flow = { state: randomId(), verifier: randomBytes(64).toString("base64url") };
@@ -29,6 +34,27 @@ export function authorization(clientId: string, redirectUri: string) {
 }
 
 const options = { cache: "no-store", redirect: "error" } as const;
+
+// MAL can reject the client/redirect pair without ever calling us back.
+// Use a separate, disposable challenge. Never follow the login redirect,
+// forward cookies, or treat a network failure as a registration error.
+export async function registrationRejected(clientId: string, redirectUri: string) {
+  const { url } = authorization(clientId, redirectUri);
+  try {
+    const res = await fetch(url.href, {
+      cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(3500),
+    });
+    if (res.status === 400 || res.status === 401) {
+      const error = (await res.json())?.error;
+      return error === "invalid_client" || error === "redirect_uri_mismatch";
+    }
+    await res.body?.cancel();
+  } catch {
+    // A browser can still reach MAL if the server's check was inconclusive.
+  }
+  return false;
+}
+
 async function tokens(clientId: string, grant: Record<string, string>) {
   const body = new URLSearchParams({ client_id: clientId, ...grant });
   const secret = process.env.MAL_CLIENT_SECRET?.trim();
@@ -36,7 +62,13 @@ async function tokens(clientId: string, grant: Record<string, string>) {
   const res = await fetch("https://myanimelist.net/v1/oauth2/token", {
     ...options, method: "POST", body, signal: AbortSignal.timeout(10000),
   });
-  if (res.status === 400 || res.status === 401) throw new Expired();
+  if (res.status === 400 || res.status === 401) {
+    if (grant.grant_type === "refresh_token") throw new Expired();
+    const error = (await res.json().catch(() => null))?.error;
+    if (error === "invalid_client") throw new LoginFailure("token_client");
+    if (error === "invalid_grant") throw new LoginFailure("grant");
+    throw new LoginFailure("token");
+  }
   if (!res.ok) throw new Error("MAL token request failed");
   const data = z.object({
     token_type: z.string().regex(/^Bearer$/i),
@@ -64,11 +96,17 @@ async function request(access: string, path: string, body?: URLSearchParams) {
 export async function exchange(clientId: string, redirectUri: string, code: string, verifier: string) {
   const credentials = await tokens(clientId, {
     grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier,
+  }).catch(error => {
+    throw error instanceof LoginFailure ? error : new LoginFailure("token");
   });
-  const profile = await request(credentials.access, "users/@me");
-  if (!profile.ok) throw new Error("MAL profile unavailable");
-  const { id, name } = await profile.json();
-  return sessionSchema.parse({ ...credentials, userId: id, username: name });
+  try {
+    const profile = await request(credentials.access, "users/@me");
+    if (!profile.ok) throw new Error();
+    const { id, name } = await profile.json();
+    return sessionSchema.parse({ ...credentials, userId: id, username: name });
+  } catch {
+    throw new LoginFailure("profile");
+  }
 }
 
 export function authorizedApi(clientId: string, session: Session, save: (s: Session) => Promise<void>) {

@@ -78,10 +78,11 @@ test("PKCE is unique, state is bound to the browser, consumed once and denial is
   assert.notEqual(a.params.get("code_challenge"), b.params.get("code_challenge"));
   const path = "callback?state=" + a.params.get("state") + "&code=" + randomId();
   const invalid = await route(path, b.cookie);
-  assert.equal(invalid.headers.get("location"), site + "/settings?mal=invalid");
+  assert.equal(invalid.headers.get("location"), site + "/settings?mal=state");
   const denied = await route("callback?error=access_denied&state=" + a.params.get("state"), a.cookie);
   assert.equal(denied.headers.get("location"), site + "/settings?mal=denied");
-  assert.equal((await route(path, a.cookie)).headers.get("location"), site + "/settings?mal=invalid");
+  assert.equal((await route(path, a.cookie)).headers.get("location"), site + "/settings?mal=flow_missing");
+  assert.equal((await route(path)).headers.get("location"), site + "/settings?mal=flow_cookie");
   assert.equal(network.mock.callCount(), 0);
 });
 
@@ -107,7 +108,7 @@ test("Callback keeps both credentials server-side and logout invalidates the old
     return Response.json(profile);
   });
   const res = await route("callback?state=" + params.get("state") + "&code=" + code, cookie);
-  assert.equal(res.headers.get("location"), site + "/settings");
+  assert.equal(res.headers.get("location"), site + "/settings?mal=connected");
   const sid = res.cookies.get("mv_mal")!;
   assert.ok(sid.httpOnly);
   const session = "mv_mal=" + sid.value;
@@ -171,7 +172,8 @@ test("Production requires HTTPS storage, encrypts the single-use flow and sets a
   process.env.KV_REST_API_URL = "https://example.org";
   process.env.KV_REST_API_TOKEN = randomId();
   const commands: string[][] = [];
-  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://myanimelist.net/")) return new Response(null, { status: 303 });
     const command = JSON.parse(String(init.body));
     commands.push(command);
     return Response.json({ result: command[0] === "SET" ? "OK" : commands[0][2] });
@@ -188,6 +190,119 @@ test("Production requires HTTPS storage, encrypts the single-use flow and sets a
   const flow = await sessionStore(production, clientId)!.read(cookie.value, "flow", true);
   assert.equal(commands[1][0], "GETDEL");
   assert.deepEqual(flow, { state: params.get("state"), verifier: params.get("code_challenge") });
+});
+
+test("Production intercepts an explicit MAL registration rejection before redirecting", async (t) => {
+  process.env.KV_REST_API_URL = "https://example.org";
+  process.env.KV_REST_API_TOKEN = randomId();
+  process.env.MAL_CLIENT_SECRET = randomId();
+  const calls: { url: string; init: RequestInit }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return Response.json({ error: "invalid_client", message: randomId() }, { status: 401 });
+  });
+  const res = await route("login", "", undefined, production);
+  assert.equal(res.headers.get("location"), production + "/settings?mal=registration");
+  assert.equal(calls.length, 1);
+  const { url, init } = calls[0];
+  assert.equal(init.redirect, "manual");
+  assert.equal(init.body, undefined);
+  assert.equal(init.headers, undefined);
+  assert.equal(new URL(url).searchParams.get("redirect_uri"), production + "/api/mal/callback");
+  assert.ok(!url.includes(process.env.MAL_CLIENT_SECRET));
+});
+
+test("Callback diagnostics use only fixed identifiers and never include upstream details", async (t) => {
+  const secret = randomId();
+  process.env.MAL_CLIENT_SECRET = secret;
+  const network = t.mock.method(globalThis, "fetch", async (_url: string) => Response.error());
+  for (const [error, reason] of [
+    ["invalid_client", "token_client"], ["invalid_grant", "grant"],
+    ["unexpected", "token"], ["profile", "profile"],
+  ]) {
+    const { params, cookie } = await login();
+    network.mock.mockImplementation(async (url: string) => {
+      if (error === "profile" && url === tokenUrl) return Response.json(credentials());
+      return Response.json({ error, message: secret, error_description: secret }, { status: 400 });
+    });
+    const res = await route("callback?state=" + params.get("state") + "&code=" + randomId(), cookie);
+    assert.equal(res.headers.get("location"), site + "/settings?mal=" + reason);
+    assert.equal(res.cookies.get("mv_mal"), undefined);
+    assert.equal(res.cookies.get("mv_mal_flow")?.maxAge, 0);
+    assert.equal(await res.text(), "");
+  }
+});
+
+test("Production callback shares encrypted Redis records across requests and reports storage failures", async (t) => {
+  const redis = "https://example.org";
+  const records = new Map<string, string>();
+  const secret = randomId();
+  const grant = credentials();
+  process.env.KV_REST_API_URL = redis;
+  process.env.KV_REST_API_TOKEN = randomId();
+  process.env.MAL_CLIENT_SECRET = secret;
+  let reject = "";
+  let body = new URLSearchParams();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === redis) {
+      const [op, key, value] = JSON.parse(String(init.body));
+      if (op === reject) return new Response(null, { status: 503 });
+      const old = records.get(key) ?? null;
+      if (op === "SET") records.set(key, value);
+      if (op === "GETDEL" || op === "DEL") records.delete(key);
+      return Response.json({ result: op === "SET" ? "OK" : old });
+    }
+    if (url === tokenUrl) {
+      body = init.body as URLSearchParams;
+      return Response.json(grant);
+    }
+    if (url === apiUrl + "/users/@me") return Response.json(profile);
+    // An inconclusive server-side check must not block the browser's login.
+    throw new Error("Provider check timed out");
+  });
+  const prod = (action: string, cookie = "") => route(action, cookie, undefined, production);
+  async function start() {
+    const login = await prod("login");
+    const params = new URL(login.headers.get("location")!).searchParams;
+    const flow = "mv_mal_flow=" + login.cookies.get("mv_mal_flow")!.value;
+    const callback = "callback?state=" + params.get("state") + "&code=" + randomId();
+    return { run: () => prod(callback, flow), params };
+  }
+  for (const [op, reason] of [["GETDEL", "flow_read"], ["SET", "session_store"]]) {
+    const flow = await start();
+    reject = op;
+    const failed = await flow.run();
+    reject = "";
+    assert.equal(failed.headers.get("location"), production + "/settings?mal=" + reason);
+    assert.equal(failed.cookies.get("mv_mal"), undefined);
+    records.clear();
+  }
+  const flow = await start();
+  const callback = await flow.run();
+  assert.equal(callback.headers.get("location"), production + "/settings?mal=connected");
+  assert.equal(body.get("redirect_uri"), production + "/api/mal/callback");
+  assert.equal(body.get("code_verifier"), flow.params.get("code_challenge"));
+  assert.equal(body.get("client_id"), clientId);
+  assert.ok(body.get("client_secret") === secret);
+  const sid = callback.cookies.get("mv_mal")!;
+  assert.ok(sid.secure && sid.httpOnly);
+  assert.equal(sid.sameSite, "lax");
+  assert.equal(sid.path, "/api/mal");
+  assert.equal(records.size, 1);
+  for (const value of [grant.access_token, grant.refresh_token, secret]) {
+    assert.ok(!JSON.stringify([...records]).includes(value));
+    assert.ok(!callback.headers.get("set-cookie")!.includes(value));
+  }
+  const cookie = "mv_mal=" + sid.value;
+  reject = "GET";
+  const unavailable = await prod("status", cookie);
+  assert.equal((await unavailable.json()).status, "session_read");
+  assert.equal(unavailable.headers.has("set-cookie"), false);
+  reject = "";
+  assert.deepEqual(await (await prod("status", cookie)).json(), { status: "connected", username: profile.name });
+  assert.equal((await prod("logout", cookie)).cookies.get("mv_mal")?.maxAge, 0);
+  assert.equal(records.size, 0);
+  assert.equal((await prod("status", cookie)).status, 401);
 });
 
 function fixture(t: TestContext) {

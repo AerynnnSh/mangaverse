@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  authorization, authorizedApi, exchange, Expired, flowSchema, randomId, sessionSchema,
+  authorization, authorizedApi, exchange, Expired, flowSchema, LoginFailure,
+  randomId, registrationRejected, sessionSchema,
 } from "@/lib/mal/oauth";
 import { sessionStore } from "@/lib/mal/store";
 import { syncChapter } from "@/lib/mal/progress";
@@ -60,12 +61,19 @@ async function handle(req: NextRequest, { params }: Context) {
     res.cookies.set("mv_mal", "", { ...cookie, maxAge: 0 });
     return res;
   };
+  // Only emit fixed stage identifiers. OAuth URLs, query strings, provider
+  // messages and cookies must stay out of application logs and Settings.
+  const failed = (reason: string) => {
+    console.warn("[MAL] sign-in failed", reason);
+    return clearFlow(settings(reason));
+  };
   if (!clientId || !store) {
     if (status) return json(clientId ? "storage" : "disabled");
     if (action === "sync") return json("disconnected");
     return clearSession(clearFlow(settings("setup")));
   }
 
+  let stage = "flow_store";
   try {
     if (action === "logout") {
       if (sessionId) await store.remove(sessionId, "session");
@@ -73,6 +81,8 @@ async function handle(req: NextRequest, { params }: Context) {
       return clearSession(clearFlow(settings()));
     }
     if (action === "login") {
+      if (origin === production && await registrationRejected(clientId, redirectUri))
+        return failed("registration");
       const { url, flow } = authorization(clientId, redirectUri);
       if (flowId) await store.remove(flowId, "flow");
       const id = randomId();
@@ -83,22 +93,31 @@ async function handle(req: NextRequest, { params }: Context) {
     }
     if (callback) {
       const query = req.nextUrl.searchParams;
-      const flow = flowId && flowSchema.safeParse(await store.read(flowId, "flow", true));
-      if (!flow || !flow.success || query.getAll("state").length !== 1 || query.get("state") !== flow.data.state)
-        return clearFlow(settings("invalid"));
-      if (query.has("error")) return clearFlow(settings("denied"));
+      if (!flowId) return failed("flow_cookie");
+      stage = "flow_read";
+      const flow = flowSchema.safeParse(await store.read(flowId, "flow", true));
+      if (!flow.success) return failed("flow_missing");
+      if (query.getAll("state").length !== 1 || query.get("state") !== flow.data.state)
+        return failed("state");
+      if (query.has("error")) {
+        const error = query.get("error");
+        if (error === "access_denied") return clearFlow(settings("denied"));
+        return failed(error === "invalid_client" ? "registration" : "authorization");
+      }
       const code = query.get("code");
-      if (!code || query.getAll("code").length !== 1) return clearFlow(settings("invalid"));
+      if (!code || query.getAll("code").length !== 1) return failed("code");
       const next = await exchange(clientId, redirectUri, code, flow.data.verifier);
-      if (sessionId) await store.remove(sessionId, "session");
+      stage = "session_store";
       const id = randomId();
       await store.save(id, "session", next, lifetime);
-      const res = clearFlow(settings());
+      if (sessionId) await store.remove(sessionId, "session");
+      const res = clearFlow(settings("connected"));
       res.cookies.set("mv_mal", id, { ...cookie, maxAge: lifetime });
       return res;
     }
 
     if (!sessionId) return json("disconnected");
+    stage = "session_read";
     const session = sessionSchema.safeParse(await store.read(sessionId, "session"));
     const expired = () => clearSession(json("expired", 401));
     if (!session.success) return expired();
@@ -107,6 +126,7 @@ async function handle(req: NextRequest, { params }: Context) {
     const payload = status ? null : input.safeParse(await req.json().catch(() => null));
     if (payload && !payload.success) return json("invalid", 400);
 
+    stage = "refresh";
     return await store.exclusive(session.data.userId, async () => {
       // Re-read under the lock in case another request refreshed or logged out.
       const latest = sessionSchema.safeParse(await store.read(sessionId, "session"));
@@ -129,10 +149,11 @@ async function handle(req: NextRequest, { params }: Context) {
         return expired();
       }
     });
-  } catch {
-    // Never echo upstream messages, credentials or callback parameters.
-    if (callback || action === "login") return clearFlow(settings("failed"));
+  } catch (error) {
+    if (callback || action === "login")
+      return failed(error instanceof LoginFailure ? error.reason : stage);
     if (action === "logout") return settings("logout");
+    if (status) return json(stage, 503);
     return json("unavailable", 503);
   }
 }

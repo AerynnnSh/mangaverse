@@ -30,12 +30,16 @@ npm start
 
 ## Menghubungkan MyAnimeList
 
-Daftarkan kedua redirect URI berikut di pengaturan aplikasi MAL. Salin persis, termasuk protokol dan port, tanpa garis miring tambahan.
+Daftarkan redirect URI untuk setiap lingkungan di pengaturan aplikasi MAL yang sesuai dengan Client ID lingkungan itu. Salin persis, termasuk protokol dan port, tanpa garis miring tambahan.
 
 ```text
 http://127.0.0.1:3000/api/mal/callback
 https://mangaverse-rho.vercel.app/api/mal/callback
 ```
+
+Jika MAL menerima alamat lokal tetapi menolak alamat produksi dengan `invalid_client`, periksa kembali URI yang tersimpan setelah formulir MAL dimuat ulang. Coba daftarkan hanya URI produksi pada aplikasi MAL untuk Vercel dan gunakan aplikasi MAL terpisah untuk lokal. Jika Client ID berubah, perbarui juga kredensial yang sesuai di lingkungan tersebut dan deploy ulang.
+
+Saat **Connect MyAnimeList** ditekan di produksi, server memeriksa apakah MAL secara eksplisit menolak pasangan Client ID dan URI. Penolakan sebelum callback ditampilkan di Settings. Jika pemeriksaan tidak memberikan hasil pasti, browser tetap diarahkan ke MAL. Untuk kegagalan setelah callback, Settings membedakan masalah cookie, verifikasi permintaan, pertukaran kode, profil dan penyimpanan sesi. Saat melaporkan masalah, cukup bagikan teks pesan, tanpa URL callback atau isi cookie.
 
 ### Lokal
 

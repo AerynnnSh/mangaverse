@@ -6,8 +6,23 @@ import { Link2, Unlink } from "lucide-react";
 
 const notices: Record<string, string> = {
   denied: "MyAnimeList access was declined. Your local library is unchanged.",
-  invalid: "This sign-in link is invalid or expired. Please connect again.",
-  failed: "Could not connect to MyAnimeList. Please try again.",
+  registration: "MyAnimeList rejected the Client ID or redirect URI before sign-in. Check that the MAL app for this Client ID lists this exact callback URL.",
+  flow_store: "The server couldn’t save the sign-in request. Check session storage and try again.",
+  flow_read: "The server couldn’t read the sign-in request from session storage. Please reconnect.",
+  flow_cookie: "The sign-in cookie was missing. Allow cookies and finish in the same browser.",
+  flow_missing: "The sign-in request expired or was already used. Start a new sign-in.",
+  state: "The sign-in verification failed. Connect again and use only the newest tab.",
+  authorization: "MyAnimeList returned an authorization error. Please start a new sign-in.",
+  code: "MyAnimeList did not return a single authorization code. Please reconnect.",
+  token_client: "MyAnimeList rejected the app credentials during token exchange. Check that the Client ID and secret belong to the same app.",
+  grant: "MyAnimeList rejected the authorization code, callback URL or PKCE verifier. Reconnect using a new sign-in link.",
+  token: "The server couldn’t exchange the authorization code with MyAnimeList. Please reconnect.",
+  profile: "Authorization succeeded, but the server couldn’t load your MyAnimeList profile. Please reconnect.",
+  session_store: "Your profile was verified, but the server couldn’t save the session. Check session storage.",
+  session_read: "The server couldn’t read your saved session. Try checking again.",
+  refresh: "The server couldn’t refresh your MyAnimeList session. Try checking again.",
+  session_cookie: "Sign-in succeeded, but the session cookie was missing. Allow cookies and reconnect.",
+  session_missing: "Sign-in succeeded, but the saved session could not be found. Please reconnect.",
   setup: "MyAnimeList sign-in is not configured on this site.",
   logout: "Could not confirm disconnection. Please try again.",
 };
@@ -19,8 +34,8 @@ export function MalSettings() {
   useEffect(() => {
     const query = new URLSearchParams(location.search);
     const message = query.get("mal");
-    if (message && Object.hasOwn(notices, message)) {
-      setNotice(notices[message]);
+    if (message && (message === "connected" || Object.hasOwn(notices, message))) {
+      setNotice(message);
       history.replaceState(history.state, "", "/settings");
     }
     const controller = new AbortController();
@@ -38,6 +53,9 @@ export function MalSettings() {
   const state = account?.status;
   const connected = state === "connected";
   const connectable = state === "disconnected" || state === "expired";
+  const checkFailed = state === "unavailable" || state === "session_read" || state === "refresh";
+  const problem = notice !== "connected" ? notice :
+    state === "disconnected" ? "session_cookie" : state === "expired" ? "session_missing" : "";
   return (
     <section className="mt-10 max-w-xl" aria-labelledby="mal-heading">
       <h2 id="mal-heading" className="text-xl mb-2">MyAnimeList</h2>
@@ -46,11 +64,18 @@ export function MalSettings() {
         Bookmarks and page history stay in this browser.
       </p>
       <div className="mt-5" aria-live="polite">
-        {notice && <p className="mb-3 text-sm">{notice}</p>}
+        {problem && (
+          <p className="mb-3 text-sm" role="alert">
+            {notices[problem]}
+            {problem === "registration" && (
+              <code className="block mt-1 break-all">{window.location.origin}/api/mal/callback</code>
+            )}
+          </p>
+        )}
         {!state ? <div className="skeleton h-6 w-40" aria-label="Checking connection" /> :
-          state === "unavailable" ? (
+          checkFailed ? (
             <>
-              <p>Couldn’t check your connection.</p>
+              <p role="alert">{notices[state] ?? "Couldn’t check your connection."}</p>
               <button className="btn mt-4" onClick={() => { setAccount(undefined); retry(n => n + 1); }}>
                 Try again
               </button>
@@ -60,7 +85,7 @@ export function MalSettings() {
               <p className="font-semibold [overflow-wrap:anywhere]">
                 {connected ? "Connected as " + account.username : "Not connected"}
               </p>
-              {state === "expired" && <p className="muted text-sm">Session expired. Connect again to sync.</p>}
+              {state === "expired" && !problem && <p className="muted text-sm">Session expired. Connect again to sync.</p>}
               {connected || connectable ? (
                 <form method="post" action={connected ? "/api/mal/logout" : "/api/mal/login"} className="mt-4">
                   <button className={connected ? "btn outline-btn" : "btn"}>
