@@ -24,6 +24,7 @@ import {
 import { updateProgress } from "@/lib/library/store";
 import { pageRange } from "@/lib/reader";
 import { usePrefs } from "./preferences";
+import { MalProgress } from "./mal";
 
 type Props = { title: TitleCard; current: Chapter; prev?: string; next?: string };
 function ChapterLinks({ title, prev, next }: Props) {
@@ -381,6 +382,11 @@ function Pages({
           </>
         )}
       </div>
+      <MalProgress
+        id={title.id}
+        chapter={current.id}
+        finished={range.last === pages.length && states[range.first] === "loaded" && states[range.last] === "loaded"}
+      />
       <div className="reader-info bottom">
         <ChapterLinks title={title} current={current} prev={prev} next={next} />
         <Link className="text-link" href={titlePath(title)} prefetch={false}>

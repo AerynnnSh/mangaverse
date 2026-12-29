@@ -1,6 +1,7 @@
 "use client";
 import { Moon, Sun, Check } from "lucide-react";
 import { usePrefs } from "@/components/preferences";
+import { MalSettings } from "@/components/mal";
 export default function Settings() {
   const { theme, setTheme } = usePrefs();
   return (
@@ -24,6 +25,7 @@ export default function Settings() {
           </button>
         ))}
       </div>
+      <MalSettings />
     </div>
   );
 }

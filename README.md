@@ -1,6 +1,6 @@
-# Mangaverse · Fase 2
+# Mangaverse · Fase 3
 
-Aplikasi baca manga, manhwa, dan manhua berbahasa Inggris. Antarmuka memakai bahasa Inggris. Data berasal dari MangaDex dengan rating `safe` dan `suggestive`. Tidak perlu akun aplikasi, API key, berkas `.env`, atau database.
+Aplikasi baca manga, manhwa, dan manhua berbahasa Inggris. Antarmuka memakai bahasa Inggris. Data berasal dari MangaDex dengan rating `safe` dan `suggestive`. Katalog, reader, bookmark dan riwayat lokal tetap berfungsi tanpa akun, berkas `.env` atau database. Sinkronisasi progres ke MyAnimeList (MAL) bersifat opsional.
 
 Browser memuat cover dan halaman chapter melalui proxy gambar di server Next.js sesuai [panduan MangaDex](https://api.mangadex.org/docs/2-limitations/index.html). Ketersediaan chapter bergantung pada rilis Inggris yang masih dihosting MangaDex. Rilis eksternal ditandai **External · Unavailable here**.
 
@@ -26,13 +26,47 @@ npm run build
 npm start
 ```
 
-`npm test` menjalankan tes unit tanpa koneksi ke MangaDex. Berkas `tests/metadata.json` hanya berisi potongan metadata respons publik untuk pengujian. Aplikasi tidak mengimpor data dari folder tes. Dengan lockfile yang disertakan, `npm ci` juga dapat digunakan untuk instalasi bersih.
+`npm test` menjalankan tes tanpa koneksi ke MangaDex, MAL atau Redis. Berkas `tests/metadata.json` hanya berisi potongan metadata respons publik untuk pengujian. Aplikasi tidak mengimpor data dari folder tes. Dengan lockfile yang disertakan, `npm ci` juga dapat digunakan untuk instalasi bersih.
+
+## Menghubungkan MyAnimeList
+
+Daftarkan kedua redirect URI berikut di pengaturan aplikasi MAL. Salin persis, termasuk protokol dan port, tanpa garis miring tambahan.
+
+```text
+http://127.0.0.1:3000/api/mal/callback
+https://mangaverse-rho.vercel.app/api/mal/callback
+```
+
+### Lokal
+
+1. Buat atau buka `.env.local` di folder yang sama dengan `package.json`. Tambahkan baris dengan nama `MAL_CLIENT_ID`, tanda sama dengan, lalu Client ID aplikasi MAL.
+2. Jika aplikasi MAL memiliki Client Secret, isi juga variabel server `MAL_CLIENT_SECRET` di berkas tersebut. Untuk klien publik tanpa secret, biarkan variabel ini tidak disetel. [Panduan otorisasi MAL](https://myanimelist.net/apiconfig/references/authorization) menjelaskan kedua jenis klien.
+3. Jalankan ulang `npm run dev`, lalu buka [Settings lokal](http://127.0.0.1:3000/settings). Gunakan alamat IP tersebut agar callback dan cookie memakai host yang sama. Sesi lokal disimpan di memori satu proses. Hubungkan kembali setelah server dimulai ulang.
+
+### Produksi di Vercel
+
+1. Buka proyek Mangaverse di [Vercel](https://vercel.com/dashboard). Pada [Settings → Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables), isi `MAL_CLIENT_ID` untuk **Production** dan `MAL_CLIENT_SECRET` hanya jika diperlukan oleh aplikasi MAL.
+2. Hubungkan [Upstash Redis melalui integrasi Vercel](https://upstash.com/docs/redis/howto/vercelintegration) ke proyek untuk menyimpan sesi bersama antar-instance. Pastikan variabel `KV_REST_API_URL` dan `KV_REST_API_TOKEN` tersedia di **Production**. Gunakan URL REST HTTPS dan token baca/tulis. Jika integrasi memakai prefiks lain, petakan nilainya ke dua nama tersebut di Vercel.
+3. Lakukan **Redeploy** untuk Production, lalu buka [Settings produksi](https://mangaverse-rho.vercel.app/settings). Tombol koneksi muncul di domain yang terdaftar setelah konfigurasi tersedia. Tanpa penyimpanan sesi, login produksi tetap nonaktif.
+
+Semua variabel di atas hanya untuk server. Hindari prefiks `NEXT_PUBLIC_` dan jangan masukkan nilai kredensial ke Git. Lokal dan produksi menggunakan sesi dan Library yang terpisah.
+
+### Penggunaan dan batas sinkronisasi
+
+1. Pilih **Connect MyAnimeList**, masuk di situs MAL dan setujui izin. Setelah kembali ke Settings, periksa nama pengguna di **Connected as**.
+2. Baca sampai ujung halaman terakhir. Di mode Double, kedua gambar pada pasangan terakhir harus sudah dimuat. Status sinkronisasi muncul di bawah gambar. Jika terjadi gangguan sementara, gunakan **Try again**.
+3. Periksa jumlah chapter yang sudah dibaca di daftar manga MAL. Sinkronisasi satu arah ini hanya mengirim jumlah chapter. Judul yang cocok dapat ditambahkan ke daftar. Bookmark, nomor halaman, skor dan catatan tidak dikirim. Riwayat lama tidak diunggah sekaligus.
+4. Pilih **Disconnect** di Settings untuk menghapus sesi dan token di server serta cookie di browser. Library lokal tetap tersimpan. Pemutusan ini berlaku untuk sesi browser tersebut.
+
+Server membaca sendiri rilis Inggris yang dihosting MangaDex dan ID MAL dari metadata judul. ID, nama atau alias yang sama, format serta tahun jika keduanya tersedia harus cocok dengan [API MAL v2](https://myanimelist.net/apiconfig/references/api/v2). Nomor chapter harus bilangan bulat positif yang tidak ambigu. Jika ragu, reader menampilkan **No confirmed chapter match** tanpa mengubah daftar. Progres yang sudah sama, lebih jauh, atau berstatus selesai dilewati.
+
+OAuth 2.0 memakai PKCE `plain` sesuai dukungan MAL, dengan verifier baru dan `state` sekali pakai selama 10 menit. Cookie `HttpOnly` hanya memuat ID acak, dibatasi ke `/api/mal` dan memakai `Secure` di produksi. Token terenkripsi di server. Sesi berlaku 28 hari sejak login atau refresh terakhir. Server memeriksa `expires_in` saat mengecek sesi atau menyinkronkan progres, mengganti pasangan token saat refresh, dan mencoba ulang sekali jika API merespons 401. Hubungkan kembali bila refresh ditolak.
 
 ## Deploy ke Vercel
 
 1. Simpan isi folder proyek di repositori Git milikmu. Sertakan `package-lock.json` dan jangan sertakan `node_modules` atau `.next`.
 2. Di Vercel, pilih **Add New → Project**, pilih repositori, lalu **Import**.
-3. Arahkan **Root Directory** ke folder yang berisi `package.json`. Pilih preset **Next.js** dan Node.js **24.x**. Biarkan pengaturan build serta output mengikuti preset. Tidak ada environment variable yang wajib.
+3. Arahkan **Root Directory** ke folder yang berisi `package.json`. Pilih preset **Next.js** dan Node.js **24.x**. Biarkan pengaturan build serta output mengikuti preset. Variabel lingkungan di atas hanya diperlukan untuk MAL.
 4. Klik **Deploy**. Periksa log build dan uji URL preview dengan daftar cek di bawah. Pastikan status izin gambar sudah jelas sebelum membuka akses publik.
 
 Alternatif CLI dari root proyek adalah `npx vercel` untuk preview. Panduan resmi tersedia di [Next.js on Vercel](https://vercel.com/docs/frameworks/full-stack/nextjs).
@@ -45,7 +79,7 @@ Untuk hosting sendiri, jalankan `npm ci`, `npm run build`, lalu `npm start` pada
 - Rel samping bergulir bersama Home dan menghilang pada layar kecil. Grid menampilkan empat kolom mulai 1024 px dan dua kolom di bawahnya.
 - Server Components mengambil metadata. Komponen klien menangani filter, tema, penyimpanan lokal, dan navigasi reader.
 - `SourceAdapter` memisahkan kontrak katalog, kreator, genre, detail, feed, dan halaman. Hanya MangaDex yang terdaftar.
-- Identitas data lokal mencakup sumber dan ID judul. `malId` dari MangaDex dan antarmuka `LibrarySync` disiapkan untuk tahap sinkronisasi mendatang.
+- Identitas data lokal mencakup sumber dan ID judul. Server memvalidasi `malId` dari MangaDex sebelum memperbarui progres MAL.
 
 ## Peta kode
 
@@ -57,6 +91,7 @@ Untuk hosting sendiri, jalankan `npm ci`, `npm run build`, lalu `npm start` pada
 | `src/app/read/[source]/[id]/[chapter]/` | Validasi chapter dan navigasi ke rilis hosted yang berdekatan |
 | `src/app/api/cover/[id]/[file]/` | Validasi ID judul dan nama berkas, lalu teruskan gambar cover dari MangaDex |
 | `src/app/api/pages/[source]/[id]/[chapter]/` | JSON berisi URL lokal halaman, atau gambar untuk `?page=1` dan seterusnya |
+| `src/app/api/mal/[action]/`, `src/lib/mal/` | Login, callback, status, logout, penyimpanan sesi dan sinkronisasi progres |
 | `src/app/library/`, `src/app/settings/` | Bookmark, riwayat, pilihan tema |
 | `src/components/` | Kontrol katalog, kartu, daftar chapter, reader, preferensi dan navigasi |
 | `src/lib/model.ts`, `src/lib/query.ts` | Tipe bersama, kontrak adapter, navigasi dan validasi query |
@@ -103,14 +138,14 @@ Kontrak diperiksa terhadap [OpenAPI MangaDex 5.13.1](https://api.mangadex.org/do
 | Bagian | Hasil lokal |
 | --- | --- |
 | TypeScript dan build produksi | Berhasil di Node.js 22.14.0. |
-| Tes unit | 16 tes lulus, mencakup urutan publikasi, rating, proxy gambar, cache thumbnail, pagination, 404, 429, pemulihan koneksi, navigasi reader dan progres. |
+| Tes unit | Meliputi urutan publikasi, rating, proxy gambar, cache thumbnail, pagination, pemulihan koneksi, navigasi reader, OAuth, sesi dan pencocokan MAL. |
 | Metadata langsung | Katalog populer, genre, pencarian judul dan kreator, filter, detail, feed Inggris, Latest dan metadata MangaDex@Home merespons. |
 | Chromium | Home, Browse, Detail dan ketiga mode Reader diperiksa pada lebar 320, 390, 768, 1024 dan 1440 px tanpa overflow horizontal. Bookmark dan tema bertahan setelah reload. |
 | Gambar | SHA-256 satu cover JPEG dan satu halaman PNG dari proxy cocok dengan respons langsung CDN. Semua 10 halaman chapter 14 BOYTOPBOYBOT dimuat di Chromium dengan verifikasi TLS aktif. |
 | Progres | Single, Double, Webtoon, penggeser halaman, pindah chapter 12–14, reload, Continue Reading dan riwayat diuji memakai gambar asli. |
 | Keterbatasan sumber | Pada 28 Desember 2026, feed One Piece menyebut 14 halaman untuk chapter 1191, tetapi MangaDex@Home mengembalikan HTTP 404. Pada pengujian ulang 29 Desember, route halaman masih mengembalikan 404. Rilis tersebut dan rilis eksternal tidak dapat dibaca di aplikasi. |
 | Belum diuji | Trafik banyak instance, Safari, Firefox, dan perangkat fisik. Tidak ada jaminan semua judul, jaringan atau domain dapat memuat CDN. |
-| Di luar fase ini | Sinkronisasi MyAnimeList, login, database, dan sumber kedua belum diimplementasikan. |
+| MyAnimeList | Redirect ke MAL diperiksa. Login, refresh, pembaruan progres dan logout diuji dengan respons simulasi. Persetujuan, penulisan ke akun MAL asli dan akses Redis produksi memerlukan konfigurasi pemilik. |
 
 ### Cek pada domain tujuan
 
