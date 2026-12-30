@@ -6,6 +6,7 @@ import {
 } from "@/lib/mal/oauth";
 import { sessionStore } from "@/lib/mal/store";
 import { syncChapter } from "@/lib/mal/progress";
+import { titleMapping, track, trackerInput } from "@/lib/mal/tracker";
 
 type Context = { params: Promise<{ action: string }> };
 const local = "http://127.0.0.1:3000";
@@ -35,12 +36,13 @@ async function handle(req: NextRequest, { params }: Context) {
   const { action } = await params;
   const origin = site(req);
   const status = action === "status";
+  const tracker = action === "tracker";
   const callback = action === "callback";
   const allowed = req.method === "GET"
     ? status || callback
-    : req.method === "POST" && ["login", "logout", "sync"].includes(action);
+    : req.method === "POST" && ["login", "logout", "sync", "tracker"].includes(action);
   if (!allowed) return json("unsupported", 405);
-  if (action === "sync" && !origin) return json("disconnected");
+  if ((action === "sync" || tracker) && !origin) return json("disconnected");
   if (!origin) return json("unsupported", status ? 200 : 403);
   if (req.method === "POST" && req.headers.get("origin") !== origin) return json("forbidden", 403);
 
@@ -69,7 +71,7 @@ async function handle(req: NextRequest, { params }: Context) {
   };
   if (!clientId || !store) {
     if (status) return json(clientId ? "storage" : "disabled");
-    if (action === "sync") return json("disconnected");
+    if (action === "sync" || tracker) return json("disconnected");
     return clearSession(clearFlow(settings("setup")));
   }
 
@@ -123,7 +125,7 @@ async function handle(req: NextRequest, { params }: Context) {
     if (!session.success) return expired();
     const connected = () => json("connected", 200, session.data.username);
     if (status && session.data.expires > Date.now() + 60_000) return connected();
-    const payload = status ? null : input.safeParse(await req.json().catch(() => null));
+    const payload = status ? null : (tracker ? trackerInput : input).safeParse(await req.json().catch(() => null));
     if (payload && !payload.success) return json("invalid", 400);
 
     stage = "refresh";
@@ -138,9 +140,16 @@ async function handle(req: NextRequest, { params }: Context) {
       });
       try {
         await api.ensureFresh();
-        const res = payload
-          ? json(await syncChapter(payload.data.id, payload.data.chapter, api))
-          : connected();
+        let res: NextResponse;
+        if (payload) {
+          const data = payload.data;
+          const mapping = titleMapping(store, sessionId, latest.data.userId, data.id);
+          res = "chapter" in data
+            ? json(await syncChapter(data.id, data.chapter, api, await mapping.read()))
+            : NextResponse.json(await track(data, latest.data.userId, mapping, api), { headers });
+        } else {
+          res = connected();
+        }
         if (renewed) res.cookies.set("mv_mal", sessionId, { ...cookie, maxAge: lifetime });
         return res;
       } catch (error) {

@@ -32,6 +32,9 @@
 html {
   scroll-padding-top: 16px;
 }
+html:has(.masthead) {
+  scroll-padding-top: 80px;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -107,11 +110,14 @@ h3,
   letter-spacing: -0.065em;
 }
 .masthead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 .mast {
-  min-height: 82px;
+  min-height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -718,6 +724,66 @@ footer svg {
 }
 
 /* Detail, library and preferences */
+.tracker {
+  margin-top: 36px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.tracker .text-link {
+  min-height: 44px;
+  font-size: 14px;
+}
+.tracker-row,
+.tracker li,
+.tracker dl,
+.tracker-edit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+}
+.tracker li {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.tracker dl {
+  margin-top: 0;
+  gap: 12px clamp(14px, 5vw, 76px);
+}
+.tracker dt,
+.tracker label {
+  color: var(--muted);
+  font-size: 14px;
+}
+.tracker dd {
+  font-weight: 650;
+}
+.tracker-edit {
+  align-items: end;
+}
+.tracker label {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 156px;
+  min-width: 0;
+}
+.tracker input,
+.tracker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding-inline: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+}
 .detail {
   display: grid;
   grid-template-columns: 30% minmax(0, 1fr);
@@ -1099,15 +1165,18 @@ input[type="checkbox"] {
   }
 }
 @media (max-width: 760px) {
+  html:has(.masthead) {
+    scroll-padding-top: 112px;
+  }
   .wrap {
     width: 90%;
   }
   .mast {
     display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 6px;
     min-height: auto;
-    padding: 14px 0 8px;
+    padding: 4px 0;
   }
   .mast nav {
     grid-row: 2;

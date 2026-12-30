@@ -348,3 +348,117 @@ test("Only an explicit, verified title advances the chapter count, preserving ot
   assert.equal(await sync(), "unmatched");
   assert.deepEqual(changes, ["num_chapters_read=" + release.number]);
 });
+
+async function trackerSession(userId = profile.id) {
+  const id = randomId();
+  await sessionStore(site, clientId)!.save(id, "session", { ...session(), userId }, 600);
+  return "mv_mal=" + id;
+}
+
+test("The tracker exposes only list fields and blocks guest, cross-origin and stale edits", async t => {
+  const { manga } = fixture(t);
+  const cookie = await trackerSession();
+  const request = { id: manga.id, op: "load" };
+  const malId = Number(manga.malId);
+  const list = { status: "reading", num_chapters_read: 3, score: 7 };
+  let reject = false;
+  let writes = 0;
+  const privateText = randomId();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "PATCH") {
+      writes++;
+      return new Response(privateText, { status: 403 });
+    }
+    if (reject) return new Response(privateText, { status: 503 });
+    return Response.json({ id: malId, title: manga.title, media_type: manga.format.toLowerCase(),
+      num_chapters: 30, my_list_status: { ...list, comments: privateText } });
+  });
+  assert.equal((await (await route("tracker", "", request)).json()).status, "disconnected");
+  assert.equal((await route("tracker", cookie, request, site, "https://example.org")).status, 403);
+  const res = await route("tracker", cookie, request);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  const previous = { status: "reading", chapters: 3, score: 7 };
+  assert.deepEqual(await res.json(), { status: "matched", user: profile.id,
+    entry: { malId, title: manga.title, total: 30, ...previous } });
+  const edit = { ...request, op: "edit", user: profile.id, malId, previous, next: { ...previous, score: 9 } };
+  const send = async (changes: object) => (await route("tracker", cookie, { ...edit, ...changes })).json();
+  for (const field of [{ chapters: 31 }, { chapters: -1 }, { chapters: 2.5 }, { score: 11 }, { status: "watching" }])
+    assert.deepEqual(await send({ next: { ...previous, ...field } }), { status: "invalid" });
+  assert.deepEqual(await send({ user: profile.id + 1 }), { status: "changed" });
+  assert.deepEqual(await send({ malId: malId + 1 }), { status: "changed" });
+  list.num_chapters_read = 5;
+  assert.deepEqual(await send({}), { status: "changed" });
+  assert.equal(writes, 0);
+  list.num_chapters_read = 3;
+  assert.deepEqual(await send({}), { status: "rejected" });
+  assert.equal(writes, 1);
+  reject = true;
+  assert.deepEqual(await send({}), { status: "unavailable" });
+});
+
+test("Chosen matches survive sign-in, stay private per account and direct reader sync to the chosen manga", async t => {
+  const { manga, chapter } = fixture(t);
+  process.env.MAL_CLIENT_SECRET = randomId();
+  let cookie = await trackerSession();
+  const malId = Number(manga.malId) + 1;
+  const item = { id: malId, title: manga.title + " II", media_type: "manga", start_date: "2007" };
+  const changes: string[] = [];
+  const count = Number(chapter.number);
+  let list: { status: string; num_chapters_read: number; score: number } | null = null;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const u = new URL(url);
+    assert.equal(u.origin, "https://api.myanimelist.net");
+    if (u.pathname === "/v2/manga") {
+      assert.equal(u.searchParams.get("q"), "title & name");
+      return Response.json({ data: [{ node: item }, { node: { ...item, media_type: "novel" } }] });
+    }
+    if (init.method === "PATCH") {
+      assert.equal(url, apiUrl + "/manga/" + malId + "/my_list_status");
+      const body = new URLSearchParams(String(init.body));
+      changes.push(body.toString());
+      list = {
+        status: body.get("status") ?? list?.status ?? "reading",
+        score: Number(body.get("score") ?? list?.score ?? 0),
+        num_chapters_read: Number(body.get("num_chapters_read") ?? list?.num_chapters_read ?? 0),
+      };
+      return Response.json(list);
+    }
+    if (u.pathname.endsWith("/" + manga.malId))
+      return Response.json({ ...item, id: Number(manga.malId), num_chapters: 0 });
+    if (u.pathname !== "/v2/manga/" + malId) return new Response(null, { status: 404 });
+    return Response.json({ ...item, num_chapters: 0, my_list_status: list });
+  });
+  const call = async (op: string, fields: object = {}) => (await route("tracker", cookie, {
+    id: manga.id, op, ...(op === "load" ? {} : { user: profile.id }), ...fields,
+  })).json();
+  assert.equal((await call("load")).status, "unmatched");
+  assert.deepEqual(await call("search", { q: "title & name" }), { status: "results", results: [item] });
+  assert.equal((await call("match", { malId: malId + 1 })).status, "missing");
+  assert.equal((await call("match", { malId })).entry.status, null);
+  assert.equal(changes.length, 0);
+  await route("logout", cookie);
+  manga.malId = null;
+  cookie = await trackerSession(profile.id + 1);
+  assert.equal((await call("load")).status, "unmatched");
+  cookie = await trackerSession();
+  const restored = await call("load");
+  assert.equal(restored.entry.malId, malId);
+  let previous: { status: string | null; chapters: number; score: number } = { status: null, chapters: 0, score: 0 };
+  for (const status of ["plan_to_read", "completed", "dropped", "on_hold", "reading"]) {
+    const next = { status, chapters: 1, score: 8 };
+    const result = await call("edit", { malId, previous, next });
+    assert.deepEqual(result.entry, { ...next, title: item.title, malId, total: 0 });
+    previous = next;
+  }
+  assert.equal(changes[0], "status=plan_to_read&num_chapters_read=1&score=8");
+  assert.equal(changes[4], "status=reading");
+  const sync = async (fields: object = {}) => (await route("sync", cookie, {
+    id: manga.id, chapter: chapter.id, ...fields,
+  })).json();
+  assert.equal((await sync({ malId })).status, "invalid");
+  assert.equal((await sync()).status, "synced");
+  assert.equal(changes[5], "num_chapters_read=" + count);
+  list = { num_chapters_read: count + 1, status: "reading", score: 8 };
+  assert.equal((await sync()).status, "current");
+  assert.equal(changes.length, 6);
+});

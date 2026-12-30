@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { lookup } from "@/lib/sources";
 import { card, sources, type SourceAdapter, type TitleCard } from "@/lib/model";
 import { Cover } from "@/components/cards";
+import { MalTracker } from "@/components/mal-tracker";
 import { ChapterList, ReadActions, Synopsis } from "@/components/chapters";
 import { Failure } from "@/components/title-index";
 import { browsePath, parseFilters } from "@/lib/query";
@@ -90,6 +91,7 @@ export default async function Details({ params }: { params: Promise<{ source: st
           </a>
         </div>
       </div>
+      <MalTracker key={t.id} id={t.id} title={t.title} />
       <section className="section">
         <div className="section-head">
           <h2>English chapters</h2>
