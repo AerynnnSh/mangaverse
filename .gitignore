@@ -4,6 +4,7 @@ next-env.d.ts
 out/
 .vercel/
 .env*
+!.env.example
 .npmrc
 .netrc
 .git-credentials
