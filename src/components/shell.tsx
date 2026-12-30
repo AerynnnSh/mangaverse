@@ -70,10 +70,21 @@ export function Footer() {
   return (
     <footer className="wrap flex flex-wrap gap-3 justify-between items-center">
       <Logo />
-      <p>
-        Catalog &amp; chapters from{" "}
-        <a className="underline" href="https://mangadex.org">
-          MangaDex
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span>
+          Catalog &amp; chapters from{" "}
+          <a className="underline" href="https://mangadex.org">
+            MangaDex
+          </a>
+        </span>
+        <a
+          className="underline sm:border-l sm:border-[var(--line)] sm:pl-3"
+          href="https://github.com/AerynnnSh/mangaverse"
+          aria-label="Mangaverse on GitHub"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub
         </a>
       </p>
     </footer>

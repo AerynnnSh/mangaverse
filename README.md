@@ -133,8 +133,12 @@ docs/screenshots/  Production screenshots
 | 1 | Catalog, reader, and local library | Live |
 | 2 | Cover caching, loading states, and reader controls | Live |
 | 3 | MyAnimeList sign-in and automatic chapter progress sync | Live |
-| 4 | Sticky navigation and per-title MyAnimeList tracking with manual edits and matching | Live |
+| 4 | Sticky header and manual MyAnimeList tracker | Live |
 
 ## Personal use
 
 Mangaverse is a personal project. Cover art, chapter pages, and translations belong to their respective rights holders. Mangaverse respects the rights of creators and publishers and honors removal requests from scanlation groups and rights holders.
+
+## License
+
+The [MIT License](LICENSE) applies only to the Mangaverse project code. Cover art, chapter pages, translations, and other third-party content remain the property of their respective rights holders and are excluded from this license.
